@@ -41,7 +41,7 @@ describe("David 12 export typography", () => {
     expect(layout.runs.find(run => run.text.includes(")"))?.direction).toBe("rtl");
     expect(layout.runs.find(run => run.text.includes("01"))?.direction).toBe("ltr");
   });
-  it.each(["development", "adhesion"])("uses embedded David and exactly 12pt for every %s PDF text operation", async (kind) => {
+  it.each(["development", "adhesion"])("uses embedded David 12 for the %s PDF body with a larger title", async (kind) => {
     const bytes = kind === "development" ? await buildDevelopmentInspectionPdf(createEmptyDevelopmentInspection("2026-11-11")) : await buildAdhesionLeakTestPdf(createEmptyAdhesionLeakTest("2026-11-11"));
     const pdf = await PDFDocument.load(bytes);
     const objects = pdf.context.enumerateIndirectObjects().map(([, object]) => object.toString()).join("\n");
@@ -54,7 +54,8 @@ describe("David 12 export typography", () => {
       const operators = streams.filter((stream): stream is PDFRawStream => stream instanceof PDFRawStream).map(stream => Buffer.from(decodePDFRawStream(stream).decode()).toString()).join("\n");
       const sizes = Array.from(operators.matchAll(/\/[^\s]+\s+([\d.]+)\s+Tf/g), match => Number(match[1]));
       expect(sizes.length).toBeGreaterThan(0);
-      expect(new Set(sizes)).toEqual(new Set(kind === "development" ? [12, 19] : [12]));
+      expect(new Set(sizes)).toEqual(new Set(kind === "development" ? [12, 19] : [12, 20]));
+      if (kind === "adhesion") expect(sizes.filter(size => size === 20)).toHaveLength(1);
     }
   });
   it("paginates long values without losing editable content", async () => {

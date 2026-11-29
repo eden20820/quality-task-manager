@@ -19,33 +19,44 @@ export async function extractAdhesionLeakTestPayload(bytes: Uint8Array) {
 
 
 export async function buildAdhesionLeakTestPdf(payload: AdhesionLeakTestPayload) {
-  const form = await DavidFormPdf.create("טופס בדיקת אטימות - הדבקה", "8.4.2.4.0");
+  const form = await DavidFormPdf.create("טופס בדיקת אטימות - הדבקה", "8.4.2.4.0", { titleSize: 20, compactRows: true, flowTextRows: true, inlineHeader: true });
   const field = (name: string, value: string): FormCell[] => [display(value), { text: name, bold: true, shade: true }];
-  const fields = (rows: Array<[string, string]>) => form.table(rows.map(([name, value]) => field(name, value)), [65, 35]);
+  const wideField = (name: string, value: string) => form.table([field(name, value)], [77, 23]);
+  const paired = (rows: Array<[[string, string], [string, string]]>) =>
+    form.table(rows.map(([right, left]) => [...field(...left), ...field(...right)]), [27, 23, 27, 23]);
   const mark = (checked: boolean) => checked ? "[X]" : "[ ]";
   const yesNo = (value: string) => `${mark(value === "yes")} כן    ${mark(value === "no")} לא`;
-  await fields([
-    ["תאריך", formatDate(payload.testDate)], ["שם הבודק", payload.testerName], ["מיקום הבדיקה", payload.testLocation],
-    ["תיאור הפעולה", payload.operationDescription], ["המוצר הנבדק", payload.testedProduct], ["חומר המוצר המודבק", payload.bondedProductMaterial],
-    ["אזור ההדבקה", payload.bondingArea], ["חומר המוצר הנדבק", payload.adheringProductMaterial], ["שטח / אורך תפר ההדבקה", payload.seamAreaOrLength], ["כמות", payload.quantity],
+  await paired([
+    [["שם הבודק", payload.testerName], ["תאריך", formatDate(payload.testDate)]],
+    [["מיקום הבדיקה", payload.testLocation], ["המוצר הנבדק", payload.testedProduct]],
+    [["חומר המוצר המודבק", payload.bondedProductMaterial], ["חומר המוצר הנדבק", payload.adheringProductMaterial]],
+    [["אזור ההדבקה", payload.bondingArea], ["שטח / אורך תפר ההדבקה", payload.seamAreaOrLength]],
+    [["תיאור הפעולה", payload.operationDescription], ["כמות", payload.quantity]],
   ]);
   await form.section("פרטי הדבק");
-  await fields([["סוג הדבק", payload.adhesiveType], ["יצרן ודגם", payload.adhesiveManufacturerModel], ["תאריך תפוגה", formatDate(payload.adhesiveExpiryDate)],
-    ["שיטת הקשיה", `${mark(payload.curingMethod === "epoxy")} אפוקסי    ${mark(payload.curingMethod === "uv")} UV`],
-    ["זמן חשיפה", payload.exposureTime], ["זמן המתנה לפני בדיקה", payload.waitingTime]]);
+  await paired([
+    [["סוג הדבק", payload.adhesiveType], ["יצרן ודגם", payload.adhesiveManufacturerModel]],
+    [["שיטת הקשיה", `${mark(payload.curingMethod === "epoxy")} אפוקסי    ${mark(payload.curingMethod === "uv")} UV`], ["תאריך תפוגה", formatDate(payload.adhesiveExpiryDate)]],
+    [["זמן המתנה לפני בדיקה", payload.waitingTime], ["זמן חשיפה", payload.exposureTime]],
+  ]);
   await form.section("תנאי סביבה");
-  await fields([["טמפרטורה", payload.temperature], ["לחות", payload.humidity], ["עבודה תחת מנדף", yesNo(payload.underHood)], ["הערות", payload.environmentNotes]]);
+  await paired([[["טמפרטורה", payload.temperature], ["לחות", payload.humidity]]]);
+  await wideField("עבודה תחת מנדף", yesNo(payload.underHood));
+  await wideField("הערות", payload.environmentNotes);
   await form.section("שיטת בדיקת האטימות");
   const methods = [["בדיקת לחץ אוויר", "air-pressure"], ["בדיקת וואקום", "vacuum"], ["בדיקת בועות (מים/סבון)", "bubbles"], ["בדיקת חדירות צבע", "dye-penetration"]] as const;
-  await form.table([[methods.map(([name, value]) => `${mark(payload.testMethod === value)} ${name}`).join("\n")]], [1]);
+  await form.table([methods.map(([name, value]) => `${mark(payload.testMethod === value)} ${name}`).reverse()], [23, 31, 21, 25]);
   await form.section("בדיקה ויזואלית");
-  await fields([["סדקים", yesNo(payload.cracks)], ["בועות", yesNo(payload.bubbles)], ["היפרדות חומר", yesNo(payload.materialSeparation)]]);
+  await form.table([[
+    `היפרדות חומר   ${yesNo(payload.materialSeparation)}`, `בועות   ${yesNo(payload.bubbles)}`, `סדקים   ${yesNo(payload.cracks)}`,
+  ]], [1, 1, 1]);
   await form.section("תוצאות בדיקה");
-  await fields([["נצפתה דליפה", yesNo(payload.leakObserved)], ["מיקום הדליפה", payload.leakLocation], ["ממצאים", payload.findings]]);
+  await paired([[["נצפתה דליפה", yesNo(payload.leakObserved)], ["מיקום הדליפה", payload.leakLocation]]]);
+  await wideField("ממצאים", payload.findings);
   await form.section("סיכום והחלטות");
-  await form.table([[[
-    `${mark(payload.decision === "pass")} תקין`, `${mark(payload.decision === "fail")} לא תקין`, `${mark(payload.decision === "repair")} נדרש תיקון ובדיקה חוזרת`,
-  ].join("\n")]], [1]);
+  await form.table([[
+    `${mark(payload.decision === "repair")} נדרש תיקון ובדיקה חוזרת`, `${mark(payload.decision === "fail")} לא תקין`, `${mark(payload.decision === "pass")} תקין`,
+  ]], [46, 27, 27]);
   await form.section("חתימות");
   await form.table([
     [{ text: "", image: payload.checkedBySignature }, formatDate(payload.checkedByDate), payload.checkedByName.trim(), "נבדק ע״י"],
