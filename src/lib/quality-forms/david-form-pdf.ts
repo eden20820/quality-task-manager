@@ -78,7 +78,7 @@ export function justifiedTextLayout(text: string, available: number, measureWord
   return words;
 }
 
-// Every text operation uses exactly 12 pt. Cells grow and wrap instead of shrinking.
+// Body text stays at 12 pt. Cells grow and wrap instead of shrinking.
 export class DavidFormPdf {
   private compactRows = false;
   private flowTextRows = false;
@@ -88,22 +88,27 @@ export class DavidFormPdf {
   private top = 96;
   private padding = 5;
   private attachmentNumber = 0;
-  private constructor(readonly pdf: PDFDocument, private regular: PDFFont, private bold: PDFFont, private logo: PDFImage, private title: string, private annex: string, private titleSize = 12) { this.newPage(); }
-  static async create(title: string, annex: string, options: { cellPadding?: number; titleSize?: number; flowTextRows?: boolean; tableWidth?: number; compactRows?: boolean } = {}) {
+  private constructor(readonly pdf: PDFDocument, private regular: PDFFont, private bold: PDFFont, private logo: PDFImage, private title: string, private annex: string, private titleSize = 12, private inlineHeader = false) {}
+  static async create(title: string, annex: string, options: { cellPadding?: number; titleSize?: number; flowTextRows?: boolean; tableWidth?: number; compactRows?: boolean; inlineHeader?: boolean } = {}) {
     const pdf = await PDFDocument.create(); pdf.registerFontkit(fontkit);
     const [regular, bold, logo] = await Promise.all([readFile(path.join(process.cwd(), "assets/fonts/David.ttf")), readFile(path.join(process.cwd(), "assets/fonts/David-Bold.ttf")), readFile(path.join(process.cwd(), "public/caeli-logo.png"))]);
-    const form = new DavidFormPdf(pdf, await pdf.embedFont(regular, { subset: true }), await pdf.embedFont(bold, { subset: true }), await pdf.embedPng(logo), title, annex, options.titleSize ?? 12);
+    const form = new DavidFormPdf(pdf, await pdf.embedFont(regular, { subset: true }), await pdf.embedFont(bold, { subset: true }), await pdf.embedPng(logo), title, annex, options.titleSize ?? 12, options.inlineHeader);
     form.compactRows = options.compactRows ?? false;
     form.padding = Math.max(form.compactRows ? 3 : 5, Math.min(12, options.cellPadding ?? (form.compactRows ? 3 : 5)));
-    if (form.compactRows && form.titleSize > 12) form.top = 110;
     form.flowTextRows = options.flowTextRows ?? false;
     form.tableWidth = Math.max(380, Math.min(width, options.tableWidth ?? width));
     form.tableLeft = (595.28 - form.tableWidth) / 2;
+    form.newPage();
     pdf.setTitle(title); pdf.setSubject(`נספח ${annex}`); return form;
   }
   private newPage() {
     this.page = this.pdf.addPage([595.28, height]); this.top = 96;
     this.page.drawImage(this.logo, { x: left, y: height - 70, width: 74, height: 52 });
+    if (this.inlineHeader) {
+      this.paint(this.title, left, 34, width, true, "center", this.titleSize);
+      this.top = 84;
+      return;
+    }
     this.paint(this.title, this.titleSize > 12 ? left : left + 84, this.titleSize > 12 ? 76 : 58, this.titleSize > 12 ? width : width - 84, true, "center", this.titleSize);
     if (this.titleSize > 12) this.top = this.compactRows ? 110 : 116;
   }
