@@ -36,7 +36,7 @@ describe("adhesion leak test form", () => {
       ...createEmptyAdhesionLeakTest("2026-11-04"),
       testerName: "עדן אהרון",
       testLocation: "מעבדת אלקטרוניקה",
-      operationDescription: "בדיקת אטימות",
+      operationDescription: "בדיקת אטימות לאחר יציקה לכבלים - מכלול PAPR עם כבל סוללה ומפוח",
       bondedProductMaterial: "אלומיניום AL-6061 תקין",
       testedProduct: "מכלול 101",
       adhesiveManufacturerModel: "יצרן ודגם לדוגמה",

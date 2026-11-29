@@ -6,6 +6,7 @@ import { ecoFileLabel, type EcoAttachment } from "./eco-files";
 
 export const FORM_FONT_SIZE = 12;
 const height = 841.89, left = 36, width = 523.28, bottom = 778, lineHeight = 15;
+const tightTable = { bottom: 795, lineHeight: 13.5, padding: 1.25, rowHeight: 16, imageRowHeight: 24, sectionGap: 3 };
 type Cell = { text: string; bold?: boolean; shade?: boolean; image?: string; imageHeight?: number; minHeight?: number; align?: "center" | "right" | "justify"; attachments?: EcoAttachment[] };
 export type FormCell = string | Cell;
 type Direction = "rtl" | "ltr";
@@ -81,6 +82,7 @@ export function justifiedTextLayout(text: string, available: number, measureWord
 // Body text stays at 12 pt. Cells grow and wrap instead of shrinking.
 export class DavidFormPdf {
   private compactRows = false;
+  private tightRows = false;
   private flowTextRows = false;
   private tableLeft = left;
   private tableWidth = width;
@@ -89,12 +91,14 @@ export class DavidFormPdf {
   private padding = 5;
   private attachmentNumber = 0;
   private constructor(readonly pdf: PDFDocument, private regular: PDFFont, private bold: PDFFont, private logo: PDFImage, private title: string, private annex: string, private titleSize = 12, private inlineHeader = false) {}
-  static async create(title: string, annex: string, options: { cellPadding?: number; titleSize?: number; flowTextRows?: boolean; tableWidth?: number; compactRows?: boolean; inlineHeader?: boolean } = {}) {
+  static async create(title: string, annex: string, options: { cellPadding?: number; titleSize?: number; flowTextRows?: boolean; tableWidth?: number; compactRows?: boolean | "tight"; inlineHeader?: boolean } = {}) {
     const pdf = await PDFDocument.create(); pdf.registerFontkit(fontkit);
     const [regular, bold, logo] = await Promise.all([readFile(path.join(process.cwd(), "assets/fonts/David.ttf")), readFile(path.join(process.cwd(), "assets/fonts/David-Bold.ttf")), readFile(path.join(process.cwd(), "public/caeli-logo.png"))]);
     const form = new DavidFormPdf(pdf, await pdf.embedFont(regular, { subset: true }), await pdf.embedFont(bold, { subset: true }), await pdf.embedPng(logo), title, annex, options.titleSize ?? 12, options.inlineHeader);
-    form.compactRows = options.compactRows ?? false;
-    form.padding = Math.max(form.compactRows ? 3 : 5, Math.min(12, options.cellPadding ?? (form.compactRows ? 3 : 5)));
+    form.compactRows = Boolean(options.compactRows);
+    form.tightRows = options.compactRows === "tight";
+    const defaultPadding = form.tightRows ? tightTable.padding : form.compactRows ? 3 : 5;
+    form.padding = Math.max(defaultPadding, Math.min(12, options.cellPadding ?? defaultPadding));
     form.flowTextRows = options.flowTextRows ?? false;
     form.tableWidth = Math.max(380, Math.min(width, options.tableWidth ?? width));
     form.tableLeft = (595.28 - form.tableWidth) / 2;
@@ -186,6 +190,8 @@ export class DavidFormPdf {
     this.page.node.addAnnot(annotation);
   }
   async table(rows: FormCell[][], weights: number[], headers?: FormCell[]) {
+    const rowLineHeight = this.tightRows ? tightTable.lineHeight : lineHeight;
+    const tableBottom = this.tightRows ? tightTable.bottom : bottom;
     const sum = weights.reduce((a, b) => a + b, 0), widths = weights.map(weight => this.tableWidth * weight / sum);
     const render = async (source: FormCell[], header = false) => {
       const cells = source.map(cell => typeof cell === "string" ? { text: cell } : cell);
@@ -202,32 +208,36 @@ export class DavidFormPdf {
         let count = Math.min(remaining, 40);
         let minimumHeight = offset === 0 ? Math.min(630, Math.max(0, ...cells.map(cell => cell.minHeight ?? 0))) : 0;
         const attachmentHeight = offset === 0 ? filesHeight : 0;
-        const baseHeight = cells.some(cell => cell.image) ? this.compactRows ? 30 : 38 : this.compactRows ? 21 : 25;
-        const required = Math.max(baseHeight, minimumHeight, count * lineHeight + this.padding * 2) + attachmentHeight;
+        const baseHeight = cells.some(cell => cell.image)
+          ? this.tightRows ? tightTable.imageRowHeight : this.compactRows ? 30 : 38
+          : this.tightRows ? tightTable.rowHeight : this.compactRows ? 21 : 25;
+        const required = Math.max(baseHeight, minimumHeight, count * rowLineHeight + this.padding * 2) + attachmentHeight;
         if (flowing) {
           // Reserve two lines when possible, avoiding a heading or lone line at
           // the bottom. Do NOT reserve the entire paragraph's minimum height.
-          if (bottom - this.top < Math.min(remaining, 2) * lineHeight + this.padding * 2) {
+          if (tableBottom - this.top < Math.max(baseHeight, Math.min(remaining, 2) * rowLineHeight + this.padding * 2)) {
             this.newPage();
             if (headers) await render(headers, true);
           }
-          const available = bottom - this.top;
-          count = Math.min(remaining, Math.max(1, Math.floor((available - this.padding * 2) / lineHeight)));
+          const available = tableBottom - this.top;
+          count = Math.min(remaining, Math.max(1, Math.floor((available - this.padding * 2) / rowLineHeight)));
           if (remaining - count === 1 && count > 2) count--;
           minimumHeight = Math.min(minimumHeight, available);
-        } else if (this.top + required > bottom) {
+        } else if (this.top + required > tableBottom) {
           this.newPage();
           if (!header && headers) await render(headers, true);
-          count = Math.min(remaining, Math.floor((bottom - this.top - this.padding * 2) / lineHeight));
+          count = Math.min(remaining, Math.floor((tableBottom - this.top - this.padding * 2) / rowLineHeight));
         }
-        const rowHeight = Math.max(baseHeight, minimumHeight, count * lineHeight + this.padding * 2) + attachmentHeight;
+        const rowHeight = Math.max(baseHeight, minimumHeight, count * rowLineHeight + this.padding * 2) + attachmentHeight;
         let x = this.tableLeft;
         for (let index = 0; index < cells.length; index++) {
           const cell = cells[index];
           this.page.drawRectangle({ x, y: height - this.top - rowHeight, width: widths[index], height: rowHeight, borderColor: rgb(0, 0, 0), borderWidth: 0.6, color: header || cell.shade ? rgb(0.94, 0.94, 0.94) : undefined });
           const lines = wrapped[index].slice(offset, offset + count);
+          const inset = this.tightRows && !fileRows[index].length
+            ? (rowHeight - lines.length * rowLineHeight) / 2 : this.padding;
           lines.forEach((line, lineIndex) => {
-            const top=this.top+this.padding+lineIndex*lineHeight, layout=lineLayouts[index][offset+lineIndex];
+            const top=this.top+inset+lineIndex*rowLineHeight, layout=lineLayouts[index][offset+lineIndex];
             if(cell.align === "justify" && !layout.last)this.paintJustified(line,x+6,top,widths[index]-12,Boolean(cell.bold||header),layout.direction);
             else this.paint(line,x+6,top,widths[index]-12,cell.bold||header,cell.align==="justify"?"start":cell.align,FORM_FONT_SIZE,cell.align==="justify"?layout.direction:undefined);
           });
@@ -257,7 +267,11 @@ export class DavidFormPdf {
     if (headers) await render(headers, true);
     for (const row of rows) await render(row);
   }
-  async section(title: string) { this.top += this.compactRows ? 5 : 10; if (this.top + (this.compactRows ? 45 : 70) > bottom) this.newPage(); await this.table([[{ text: title, bold: true, shade: true }]], [1]); }
+  async section(title: string) {
+    this.top += this.tightRows ? tightTable.sectionGap : this.compactRows ? 5 : 10;
+    if (this.top + (this.tightRows ? tightTable.rowHeight * 2 : this.compactRows ? 45 : 70) > (this.tightRows ? tightTable.bottom : bottom)) this.newPage();
+    await this.table([[{ text: title, bold: true, shade: true }]], [1]);
+  }
   startPage() { this.newPage(); }
   gap(points = 12) { this.top += points; }
   ensureSpace(points: number) { if (this.top + points > bottom) this.newPage(); }
