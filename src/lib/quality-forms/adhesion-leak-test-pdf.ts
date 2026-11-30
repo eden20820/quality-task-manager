@@ -3,7 +3,10 @@ import { DavidFormPdf, type FormCell } from "./david-form-pdf";
 export { directionalTextLayout } from "./david-form-pdf";
 import { isAdhesionLeakTestPayload, type AdhesionLeakTestPayload } from "./adhesion-leak-test";
 const payloadKey = PDFName.of("QualityFormPayload");
-function display(value: string) { return value.trim() || "N/A"; }
+function filledValue(value: string, fallback = "N/A"): FormCell {
+  const text = value.trim() || fallback;
+  return { text, bold: Boolean(text) && text.toUpperCase() !== "N/A" };
+}
 function formatDate(value: string) { const [y, m, d] = value.split("-"); return y && m && d ? `${d}.${m}.${y}` : "N/A"; }
 export async function extractAdhesionLeakTestPayload(bytes: Uint8Array) {
   const pdf = await PDFDocument.load(bytes);
@@ -20,11 +23,12 @@ export async function extractAdhesionLeakTestPayload(bytes: Uint8Array) {
 
 export async function buildAdhesionLeakTestPdf(payload: AdhesionLeakTestPayload) {
   const form = await DavidFormPdf.create("טופס בדיקת אטימות - הדבקה", "8.4.2.4.0", { titleSize: 20, compactRows: "tight", flowTextRows: true, inlineHeader: true });
-  const fields = (rows: Array<[string, string]>) => form.table(rows.map(([name, value]): FormCell[] =>
-    [display(value), { text: name, bold: true, shade: true, align: "right" }]), [70, 30]);
-  const choices = (values: string[]) => form.table([[values.join("   ·   ")]], [1]);
+  const fields = (rows: Array<[string, FormCell]>) => form.table(rows.map(([name, value]): FormCell[] =>
+    [typeof value === "string" ? filledValue(value) : value, { text: name, bold: true, shade: true, align: "right" }]), [70, 30]);
+  const selection = (text: string): FormCell => ({ text, boldChecked: true });
+  const choices = (values: string[]) => form.table([[selection(values.join("   ·   "))]], [1]);
   const mark = (checked: boolean) => checked ? "[X]" : "[ ]";
-  const yesNo = (value: string) => `${mark(value === "yes")} כן    ${mark(value === "no")} לא`;
+  const yesNo = (value: string) => selection(`${mark(value === "yes")} כן    ${mark(value === "no")} לא`);
   await fields([
     ["תאריך", formatDate(payload.testDate)], ["שם הבודק", payload.testerName], ["מיקום הבדיקה", payload.testLocation],
     ["תיאור הפעולה", payload.operationDescription], ["המוצר הנבדק", payload.testedProduct], ["חומר המוצר המודבק", payload.bondedProductMaterial],
@@ -32,7 +36,7 @@ export async function buildAdhesionLeakTestPdf(payload: AdhesionLeakTestPayload)
   ]);
   await form.section("פרטי הדבק");
   await fields([["סוג הדבק", payload.adhesiveType], ["יצרן ודגם", payload.adhesiveManufacturerModel], ["תאריך תפוגה", formatDate(payload.adhesiveExpiryDate)],
-    ["שיטת הקשיה", `${mark(payload.curingMethod === "epoxy")} אפוקסי    ${mark(payload.curingMethod === "uv")} UV`],
+    ["שיטת הקשיה", selection(`${mark(payload.curingMethod === "epoxy")} אפוקסי    ${mark(payload.curingMethod === "uv")} UV`)],
     ["זמן חשיפה", payload.exposureTime], ["זמן המתנה לפני בדיקה", payload.waitingTime]]);
   await form.section("תנאי סביבה");
   await fields([["טמפרטורה", payload.temperature], ["לחות", payload.humidity], ["עבודה תחת מנדף", yesNo(payload.underHood)], ["הערות", payload.environmentNotes]]);
@@ -49,8 +53,8 @@ export async function buildAdhesionLeakTestPdf(payload: AdhesionLeakTestPayload)
   ]);
   await form.section("חתימות");
   await form.table([
-    [{ text: "", image: payload.checkedBySignature, minHeight: 24 }, formatDate(payload.checkedByDate), payload.checkedByName.trim(), "נבדק ע״י"],
-    [{ text: "", image: payload.approvedBySignature, minHeight: 24 }, formatDate(payload.approvedByDate), payload.approvedByName.trim(), "אושר ע״י"],
+    [{ text: "", image: payload.checkedBySignature, minHeight: 24 }, filledValue(formatDate(payload.checkedByDate)), filledValue(payload.checkedByName, ""), "נבדק ע״י"],
+    [{ text: "", image: payload.approvedBySignature, minHeight: 24 }, filledValue(formatDate(payload.approvedByDate)), filledValue(payload.approvedByName, ""), "אושר ע״י"],
   ], [20, 24, 36, 20], ["חתימה", "תאריך", "שם", "אישור"]);
   form.pdf.context.lookup(form.pdf.context.trailerInfo.Info, PDFDict).set(payloadKey, PDFHexString.fromText(JSON.stringify(payload)));
   return form.finish();

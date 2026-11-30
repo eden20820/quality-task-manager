@@ -7,7 +7,7 @@ import { ecoFileLabel, type EcoAttachment } from "./eco-files";
 export const FORM_FONT_SIZE = 12;
 const height = 841.89, left = 36, width = 523.28, bottom = 778, lineHeight = 15;
 const tightTable = { bottom: 795, lineHeight: 13.5, padding: 1.25, rowHeight: 16, imageRowHeight: 24, sectionGap: 3 };
-type Cell = { text: string; bold?: boolean; shade?: boolean; image?: string; imageHeight?: number; minHeight?: number; align?: "center" | "right" | "justify"; attachments?: EcoAttachment[] };
+type Cell = { text: string; bold?: boolean; boldChecked?: boolean; shade?: boolean; image?: string; imageHeight?: number; minHeight?: number; align?: "center" | "right" | "justify"; attachments?: EcoAttachment[] };
 export type FormCell = string | Cell;
 type Direction = "rtl" | "ltr";
 function tokens(text: string) { return text.split(/(\[X\]|\[ \])/).filter(Boolean); }
@@ -20,15 +20,17 @@ function textWidth(font: PDFFont, value: string) {
   const width = font.widthOfTextAtSize(value, FORM_FONT_SIZE);
   cache.set(value, width); return width;
 }
-function layoutUnits(font: PDFFont, text: string) {
-  return tokens(text).flatMap(token => /^\[(X| )\]$/.test(token)
-    ? [{ text: token, checkbox: true, width: 12, leading: false, trailing: false }]
+function layoutUnits(baseFont: PDFFont, text: string, checkedFont?: PDFFont) {
+  const parts = tokens(text);
+  return parts.flatMap((token, index) => /^\[(X| )\]$/.test(token)
+    ? [{ text: token, font: baseFont, checkbox: true, width: 12, leading: false, trailing: false }]
     : directionalTextLayout(token).runs.filter(run => run.text.trim()).map(run => {
       const value = run.text.trim();
-      return { text: run.direction === "rtl" ? value.replace(/[()]/g, character => character === "(" ? ")" : "(") : value, checkbox: false, width: textWidth(font, value), leading: /^\s/.test(run.text), trailing: /\s$/.test(run.text) };
+      const font = parts[index - 1] === "[X]" ? checkedFont ?? baseFont : baseFont;
+      return { text: run.direction === "rtl" ? value.replace(/[()]/g, character => character === "(" ? ")" : "(") : value, font, checkbox: false, width: textWidth(font, value), leading: /^\s/.test(run.text), trailing: /\s$/.test(run.text) };
     }));
 }
-function measure(font: PDFFont, text: string) { const units = layoutUnits(font, text); return units.reduce((total, unit, index) => total + unit.width + (index < units.length - 1 && (unit.trailing || units[index + 1].leading) ? 3.5 : 0), 0); }
+function measure(font: PDFFont, text: string, checkedFont?: PDFFont) { const units = layoutUnits(font, text, checkedFont); return units.reduce((total, unit, index) => total + unit.width + (index < units.length - 1 && (unit.trailing || units[index + 1].leading) ? 3.5 : 0), 0); }
 export function directionalTextLayout(value: string) {
   const characters = Array.from(value);
   const strong = characters.map((character): Direction | null => /\p{Script=Hebrew}/u.test(character) ? "rtl" : /[A-Za-z0-9]/.test(character) ? "ltr" : null);
@@ -116,13 +118,14 @@ export class DavidFormPdf {
     this.paint(this.title, this.titleSize > 12 ? left : left + 84, this.titleSize > 12 ? 76 : 58, this.titleSize > 12 ? width : width - 84, true, "center", this.titleSize);
     if (this.titleSize > 12) this.top = this.compactRows ? 110 : 116;
   }
-  private paint(text: string, x: number, top: number, available: number, bold = false, align = "center", size = FORM_FONT_SIZE, direction?: Direction) {
+  private paint(text: string, x: number, top: number, available: number, bold = false, align = "center", size = FORM_FONT_SIZE, direction?: Direction, boldChecked = false) {
     if (!text) return;
     const font = bold ? this.bold : this.regular;
     const layout = directionalTextLayout(text.replace(/\[(X| )\]/g, ""));
     if (direction) layout.baseDirection = direction;
-    const units = layoutUnits(font, text).map(unit => ({ ...unit, width: unit.width * size / FORM_FONT_SIZE }));
-    const total = measure(font, text) * size / FORM_FONT_SIZE;
+    const checkedFont = boldChecked ? this.bold : undefined;
+    const units = layoutUnits(font, text, checkedFont).map(unit => ({ ...unit, width: unit.width * size / FORM_FONT_SIZE }));
+    const total = measure(font, text, checkedFont) * size / FORM_FONT_SIZE;
     const effectiveAlign = align === "start" ? layout.baseDirection === "rtl" ? "right" : "left" : align;
     const start = x + Math.max(0, effectiveAlign === "right" ? available - total : effectiveAlign === "left" ? 0 : (available - total) / 2);
     let cursor = layout.baseDirection === "rtl" ? start + total : start;
@@ -132,7 +135,7 @@ export class DavidFormPdf {
           const y = height - top - 12;
           this.page.drawRectangle({ x: unitX + 1, y, width: 10, height: 10, borderColor: rgb(0, 0, 0), borderWidth: 0.7 });
           if (unit.text === "[X]") for (const reverse of [false, true]) this.page.drawLine({ start: { x: unitX + 3, y: y + (reverse ? 2 : 8) }, end: { x: unitX + 9, y: y + (reverse ? 8 : 2) }, thickness: 0.8 });
-        } else this.page.drawText(unit.text, { x: unitX, y: height - top - size, font, size, color: rgb(0, 0, 0) });
+        } else this.page.drawText(unit.text, { x: unitX, y: height - top - size, font: unit.font, size, color: rgb(0, 0, 0) });
       const gap = index < units.length - 1 && (unit.trailing || units[index + 1].leading) ? 3.5 * size / FORM_FONT_SIZE : 0;
       cursor += (layout.baseDirection === "rtl" ? -1 : 1) * (unit.width + gap);
     }
@@ -142,17 +145,18 @@ export class DavidFormPdf {
     if (!words) {this.paint(text,x,top,available,bold,"start",FORM_FONT_SIZE,direction);return;}
     for(const word of words)this.page.drawText(word.text,{x:x+word.x,y:height-top-FORM_FONT_SIZE,font,size:FORM_FONT_SIZE,color:rgb(0,0,0)});
   }
-  private wrapLines(text: string, available: number, bold = false) {
+  private wrapLines(text: string, available: number, bold = false, boldChecked = false) {
     const font = bold ? this.bold : this.regular;
+    const checkedFont = boldChecked ? this.bold : undefined;
     const lines: Array<{text:string;last:boolean;direction:Direction}> = [];
     for (const paragraph of text.split(/\r?\n/)) {
       const direction=directionalTextLayout(paragraph).baseDirection;
       let current = "";
       for (const word of paragraph.match(/\[(X| )\]|\S+/g) ?? []) {
-        if (current && measure(font, `${current} ${word}`) <= available) { current += ` ${word}`; continue; }
+        if (current && measure(font, `${current} ${word}`, checkedFont) <= available) { current += ` ${word}`; continue; }
         if (current) { lines.push({text:current,last:false,direction}); current = ""; }
         for (const character of Array.from(word)) {
-          if (current && measure(font, current + character) > available) { lines.push({text:current,last:false,direction}); current = ""; }
+          if (current && measure(font, current + character, checkedFont) > available) { lines.push({text:current,last:false,direction}); current = ""; }
           current += character;
         }
       }
@@ -195,7 +199,7 @@ export class DavidFormPdf {
     const sum = weights.reduce((a, b) => a + b, 0), widths = weights.map(weight => this.tableWidth * weight / sum);
     const render = async (source: FormCell[], header = false) => {
       const cells = source.map(cell => typeof cell === "string" ? { text: cell } : cell);
-      const lineLayouts = cells.map((cell, index) => this.wrapLines(cell.text, widths[index] - 12, cell.bold || header));
+      const lineLayouts = cells.map((cell, index) => this.wrapLines(cell.text, widths[index] - 12, cell.bold || header, cell.boldChecked));
       const wrapped = lineLayouts.map(lines=>lines.map(line=>line.text));
       const fileRows = cells.map((cell, index) => this.attachmentRows(cell.attachments ?? [], widths[index] - 12));
       const filesHeight = Math.max(0, ...fileRows.map(rows => rows.reduce((sum, row) => sum + row.height, 0)));
@@ -239,7 +243,7 @@ export class DavidFormPdf {
           lines.forEach((line, lineIndex) => {
             const top=this.top+inset+lineIndex*rowLineHeight, layout=lineLayouts[index][offset+lineIndex];
             if(cell.align === "justify" && !layout.last)this.paintJustified(line,x+6,top,widths[index]-12,Boolean(cell.bold||header),layout.direction);
-            else this.paint(line,x+6,top,widths[index]-12,cell.bold||header,cell.align==="justify"?"start":cell.align,FORM_FONT_SIZE,cell.align==="justify"?layout.direction:undefined);
+            else this.paint(line,x+6,top,widths[index]-12,cell.bold||header,cell.align==="justify"?"start":cell.align,FORM_FONT_SIZE,cell.align==="justify"?layout.direction:undefined,cell.boldChecked);
           });
           if (offset === 0 && fileRows[index].length) {
             let fileTop = this.top + rowHeight - attachmentHeight;
