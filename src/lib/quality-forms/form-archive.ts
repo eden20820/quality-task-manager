@@ -75,3 +75,52 @@ export function downloadNameFromArchivedFile(fileName: string) {
   const match = fileName.match(/_(?:\d{4}-\d{2}-\d{2}|ללא-תאריך)_(.+)\.([^.]+)$/);
   return match ? buildQualityFormDownloadName(match[1], match[2]) : fileName;
 }
+
+const archiveDatePattern = String.raw`(?:\d{4}[./-]\d{1,2}[./-]\d{1,2}|\d{1,2}[./-]\d{1,2}[./-]\d{4})`;
+const archiveDateOnly = new RegExp(`^${archiveDatePattern}$`);
+const archiveDateInName = new RegExp(String.raw`(?<!\d)(${archiveDatePattern})(?!\d)`, "g");
+const removeDirectionMarks = (value: string) => value.replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "");
+
+export function normalizeArchiveDate(value: string): string | null {
+  const clean = removeDirectionMarks(value).trim();
+  if (!archiveDateOnly.test(clean)) return null;
+  const [first, month, last] = clean.split(/[./-]/);
+  const [year, day] = first.length === 4 ? [first, last] : [last, first];
+  const iso = `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
+  const date = new Date(`${iso}T00:00:00Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === iso ? iso : null;
+}
+
+export function dateFromArchivedFormName(fileName: string, title = ""): string | null {
+  const name = removeDirectionMarks(fileName);
+  // Prefer the date segment of the generated supplier_date_catalog filename.
+  const generatedDate = normalizeArchiveDate(name.split("_")[1] ?? "");
+  if (generatedDate) return generatedDate;
+  for (const value of [name, removeDirectionMarks(title)]) {
+    for (const [match] of value.matchAll(archiveDateInName)) {
+      const date = normalizeArchiveDate(match);
+      if (date) return date;
+    }
+  }
+  return null;
+}
+
+export type ArchiveFormSort = "saved" | "form-date" | "name";
+
+export function searchArchivedForms<T extends { title: string; file_name: string; description: string | null }>(
+  forms: T[], { search, date, sort }: { search: string; date: string; sort: ArchiveFormSort },
+): T[] {
+  const query = search.trim().toLocaleLowerCase("he");
+  const queryDate = normalizeArchiveDate(query);
+  const formDate = normalizeArchiveDate(date);
+  const matches = forms.map(form => ({ form, date: dateFromArchivedFormName(form.file_name, form.title) }))
+    .filter(entry => {
+      if (formDate && formDate !== entry.date) return false;
+      if (queryDate) return entry.date === queryDate;
+      const { form } = entry;
+      return !query || `${form.title} ${parseArchivedFormDescription(form.description).title} ${form.file_name}`.toLocaleLowerCase("he").includes(query);
+    });
+  if (sort === "form-date") matches.sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
+  if (sort === "name") matches.sort((a, b) => a.form.file_name.localeCompare(b.form.file_name, "he", { numeric: true }));
+  return matches.map(entry => entry.form);
+}
